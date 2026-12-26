@@ -34,7 +34,7 @@ form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}form button{
 </head>
 <body>
 <main>
-<header><h1>Two-phone ping test</h1><p class="dim">Version 2</p></header>
+<header><h1>Two-phone ping test</h1><p class="dim">Version 3</p></header>
 
 <section id="s-start">
   <p>Shows how fast two phones reach each other, straight from one to the other. The goal is 100 ms or less.</p>
@@ -2407,15 +2407,16 @@ function drop(){live=false;const p=pc;pc=dc=null;if(p){p.onconnectionstatechange
 let mine=null;   // what the outside world sees of this phone
 function gathered(p){const seen=[];return new Promise(ok=>{let early;const end=()=>{clearTimeout(t);clearTimeout(early);const four=new Set,six=new Set;for(const c of seen)(c[0].includes(':')?six:four).add(c.join(' '));/* the same phone seen at two different doors: this network opens a new door for everyone it talks to, and a direct link rarely gets through that */mine={v4:four.size,v6:six.size,doors:new Set([...four].map(x=>x.split(' ')[0])).size<four.size?1:0};ok()},t=setTimeout(end,6000);if(p.iceGatheringState=='complete')return end();p.addEventListener('icegatheringstatechange',()=>p.iceGatheringState=='complete'&&end());p.addEventListener('icecandidate',e=>{if(!e.candidate)return end();const c=e.candidate.candidate.split(' ');/* the outside address is known: wait for the second opinion, then go */if(/ typ (srflx|relay)/.test(e.candidate.candidate)){seen.push([c[4],c[5]]);early||=setTimeout(end,1800)}})})}
 function make(){drop();const p=pc=new RTCPeerConnection({iceServers:ICE});asked=now();p.onconnectionstatechange=()=>{if(p===pc&&p.connectionState=='failed')lost(!live)};return p}
-const out0=()=>ICE.length&&!mine.v4&&!mine.v6;   // no outside address: the network is not up yet
+// no outside address: most likely the network is not up yet, so look once more. After that go on with what there is
+let blind=0;const out0=()=>{if(!ICE.length||mine.v4||mine.v6){blind=0;return false}return++blind<2};
 async function send(o,p){for(let i=0;;i++)try{return await write(o)}catch(e){if(i>4||p!==pc)throw e;await nap(1500)}}
-async function offer(){met=false;const p=make();n=Date.now();wire(p.createDataChannel('ping',{ordered:false,maxRetransmits:0}));await p.setLocalDescription(await p.createOffer());await gathered(p);if(p!==pc)return;if(out0())throw new Error('no way out');asked=now();await send({offer:{to:partner,n,sdp:p.localDescription.sdp,see:mine},none:0},p);asked=now()}
-async function answer(o){met=false;seenN=o.n;theirs=o.see;const p=make();p.ondatachannel=e=>wire(e.channel);await p.setRemoteDescription({type:'offer',sdp:o.sdp});await p.setLocalDescription(await p.createAnswer());await gathered(p);if(p!==pc)return;if(out0()){seenN=0;throw new Error('no way out')}await send({answer:{n:o.n,sdp:p.localDescription.sdp,see:mine}},p);met=true;asked=now()}
+async function offer(){met=false;const p=make();n=Date.now();wire(p.createDataChannel('ping',{ordered:false,maxRetransmits:0}));await p.setLocalDescription(await p.createOffer());await gathered(p);if(p!==pc)return;if(out0()){await nap(1200);return p===pc?offer():0}asked=now();await send({offer:{to:partner,n,sdp:p.localDescription.sdp,see:mine},none:0},p);asked=now()}
+async function answer(o){met=false;seenN=o.n;theirs=o.see;const p=make();p.ondatachannel=e=>wire(e.channel);await p.setRemoteDescription({type:'offer',sdp:o.sdp});await p.setLocalDescription(await p.createAnswer());await gathered(p);if(p!==pc)return;if(out0()){await nap(1200);return p===pc?answer(o):0}await send({answer:{n:o.n,sdp:p.localDescription.sdp,see:mine}},p);met=true;asked=now()}
 const hello=()=>write({hello:{id:me,k:++helloK}});
 // the link is gone or never came up. Only a try that both phones took part in says anything about the networks
-function lost(first){if(stuck)return;const was=live,took=met;drop();stopTest();if(was){myNet='';otherNet='';mem.set('net','');netUI()}if(first&&took&&++tries>=2){none();return}const quiet=first&&!took;if(role=='host'&&partner)offer().catch(slip);busy(quiet?'Waiting for the other phone. Keep this page open on both.':ever?'Connecting again':'Connecting the two phones');if(ever)show()}
-let slips=0,seenNone=0;const slip=e=>{if(e.message=='no way out')asked=now()-9000;if(++slips>4)err('This phone can\'t reach the internet right now. It keeps trying.')};
-async function loop(){const my=++turn;while(my===turn){if(!live&&!document.hidden)try{await step();slips=0;err('')}catch(e){slip(e)}if(!live&&!stuck&&pc&&asked&&now()-asked>(met?16000:14000))lost(true);await nap(pc?700:1000)}}
+function lost(first){if(stuck)return;const was=live,took=met;drop();stopTest();if(was){blind=0;myNet='';otherNet='';mem.set('net','');netUI()}if(first&&took&&++tries>=2){none();return}const quiet=first&&!took;if(role=='host'&&partner)offer().catch(slip);busy(quiet?'Waiting for the other phone. Keep this page open on both.':ever?'Connecting again':'Connecting the two phones');if(ever)show()}
+let slips=0,seenNone=0;const slip=e=>{if(++slips>4)err('This phone can\'t reach the internet right now. It keeps trying.')};
+async function loop(){const my=++turn;while(my===turn){if(!live&&!document.hidden)try{await step();slips=0;err('')}catch(e){slip(e)}if(!live&&!stuck&&pc&&asked&&now()-asked>(met?16000:26000))lost(true);await nap(pc?700:1000)}}
 async function step(){const d=await read();if(live)return;
   if(role=='host'){if(!d){await write({at:Date.now()},true);return}if(d.hello){const k=d.hello.id+d.hello.k;if(k!==seenK){seenK=k;partner=d.hello.id;tries=0;stuck=false;show();busy('Connecting the two phones');await offer();return}}if(d.answer&&d.answer.n===n&&pc&&pc.signalingState=='have-local-offer'){met=true;theirs=d.answer.see;asked=now();await pc.setRemoteDescription({type:'answer',sdp:d.answer.sdp})}}
   else{if(!d||!d.at||Date.now()-d.at>6*3600e3){if(!ever){err(`No phone is waiting with the code ${code}. Check the code on the first phone.`);turn++;busy();show('s-start');location.hash='';throw new Error('none')}return}if(!helloK)await hello();else if(d.offer&&d.offer.to===me&&d.offer.n>seenN&&!stuck)await answer(d.offer);else if(!pc&&!stuck&&now()-asked>15000&&!d.offer){asked=now();await hello()}}
